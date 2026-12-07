@@ -1,0 +1,69 @@
+name: run-layer
+
+# Brings the per-run infrastructure up or down: VPC + NAT, RDS Postgres, MongoDB Atlas free
+# cluster, ECS Fargate generators (more components join in later phases).
+# The hourly cost-sweeper destroys it automatically after 3 hours.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: apply (start) or destroy (stop)
+        type: choice
+        options: [apply, destroy]
+        default: apply
+      image_tag:
+        description: Generator image tag (git SHA or latest)
+        default: latest
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency: tf-run
+
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: infra/run
+    env:
+      TF_VAR_region: ${{ vars.AWS_REGION }}
+      TF_VAR_state_bucket: ${{ vars.TF_STATE_BUCKET }}
+      TF_VAR_image_tag: ${{ inputs.image_tag }}
+      TF_VAR_atlas_org_id: ${{ vars.ATLAS_ORG_ID }}
+      TF_VAR_enable_atlas: ${{ vars.ATLAS_ORG_ID != '' }}
+      MONGODB_ATLAS_CLIENT_ID: ${{ secrets.ATLAS_CLIENT_ID }}
+      MONGODB_ATLAS_CLIENT_SECRET: ${{ secrets.ATLAS_CLIENT_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/aws-terraform
+        with:
+          role-arn: ${{ vars.AWS_ROLE_ARN }}
+          region: ${{ vars.AWS_REGION }}
+          session-seconds: "7200"
+
+      - name: terraform init
+        run: |
+          terraform init -input=false \
+            -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
+            -backend-config="region=${{ vars.AWS_REGION }}"
+
+      - name: terraform ${{ inputs.action }}
+        run: terraform ${{ inputs.action }} -input=false -auto-approve -lock-timeout=10m
+
+      - name: Summary
+        if: inputs.action == 'apply'
+        run: |
+          {
+            echo '### Run layer is up'
+            echo '```json'
+            terraform output -json | jq 'with_entries(.value |= .value)'
+            echo '```'
+            echo "Watch it: ECS > Clusters > insurtech, CloudWatch > Log groups > /insurtech/generators,"
+            echo "RDS > insurtech-policy-admin, Atlas > insurtech-run project."
+            echo
+            echo "**Remember:** the cost-sweeper destroys this after 3 hours; run this workflow with 'destroy' sooner if you're done."
+          } >> "$GITHUB_STEP_SUMMARY"

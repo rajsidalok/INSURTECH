@@ -37,7 +37,20 @@ Go to Settings → Secrets and variables → Actions → **Variables** and add `
 ### 3. Deploy the platform layer
 Go to Actions → **deploy-platform** → Run workflow. Confirm the SNS email you receive.
 
-### 4. Run end to end *(coming in later phases)*
+### 4. Connect MongoDB Atlas (once, free)
+1. Create a free account at [cloud.mongodb.com](https://cloud.mongodb.com). No card is needed for the free cluster.
+2. Go to **Organization → Settings** and copy the **Organization ID**.
+3. Go to **Organization → Access Manager → Applications → Service Accounts → Create**. Give it the role **Organization Project Creator**, then copy the client ID and secret.
+4. In GitHub, add:
+   - Variable `ATLAS_ORG_ID`
+   - Secrets (Secrets tab) `ATLAS_CLIENT_ID` and `ATLAS_CLIENT_SECRET`
+
+Each run creates its own Atlas project and free cluster in the same region and deletes them afterwards. Only the run's NAT IP is allowed to connect. Without these settings, the run layer simply skips MongoDB and the claims generator.
+
+### 5. Start and stop the sources
+Go to Actions → **run-layer** → `apply`. This takes about 15 minutes, mostly RDS and Atlas provisioning. It brings up the VPC, RDS Postgres, the Atlas cluster and the five generators on Fargate. Run `destroy` when you're done. The cost-sweeper also destroys it after 3 hours.
+
+### 6. Run end to end *(Phase 6)*
 Actions → **run-e2e** → choose a duration. It builds, deploys, runs, reports, and destroys automatically.
 
 ## Workflows
@@ -46,6 +59,8 @@ Actions → **run-e2e** → choose a duration. It builds, deploys, runs, reports
 |---|---|---|
 | `ci` | PRs, pushes to main | fmt/validate/shellcheck, plus `terraform plan` once bootstrapped |
 | `deploy-platform` | manual | Creates/updates the persistent layer |
+| `generators` | PRs/pushes touching `generators/` | Lint, unit and integration tests (real Postgres + MongoDB), image build; pushes to ECR on main |
+| `run-layer` | manual (`apply` / `destroy`) | Per-run infrastructure: VPC, RDS, Atlas, Fargate generators |
 | `run-e2e` | manual *(Phase 6)* | Spins up the run layer, runs the generators for N hours, posts a report, tears down |
 | `destroy-all` | manual (type `destroy`) | Destroys the run and platform layers |
 | `cost-sweeper` | hourly + manual | Destroys runs older than 3 h and reports leftover billable resources |
@@ -56,7 +71,10 @@ Actions → **run-e2e** → choose a duration. It builds, deploys, runs, reports
 |---|---|
 | Everything in the project | Resource Groups → `insurtech-all` |
 | What is running right now | Resource Groups → `insurtech-run` (empty when idle) |
-| Logs | CloudWatch → Log groups → `/insurtech/*` |
+| Logs | CloudWatch → Log groups → `/insurtech/*` (generators log stats every minute) |
+| Generators running | ECS → Clusters → `insurtech` → Services |
+| Policy database | RDS → `insurtech-policy-admin` (credentials in Secrets Manager `insurtech/policy-admin-db-*`) |
+| Claims database | Atlas → project `insurtech-run` → Browse Collections |
 | Tables | Glue → Data Catalog → `insurtech_bronze/silver/gold` |
 | Queries | Athena → workgroup `insurtech` |
 | Spend | Billing → Budgets → `insurtech-monthly` |
@@ -64,7 +82,7 @@ Actions → **run-e2e** → choose a duration. It builds, deploys, runs, reports
 ## Build phases
 
 - [x] **0. Foundation:** bootstrap, Terraform platform layer, CI/CD, cost guardrails
-- [ ] **1. Sources:** RDS Postgres, MongoDB Atlas, generators on Fargate with chaos settings
+- [x] **1. Sources:** RDS Postgres, MongoDB Atlas, generators on Fargate with chaos settings
 - [ ] **2. Kafka:** MSK Serverless + Debezium CDC for Postgres and MongoDB
 - [ ] **3. Kinesis hot path:** telematics + payments webhooks, Lambda rules, DynamoDB, SNS, DLQ
 - [ ] **4. Stateful streaming:** Glue Streaming into Iceberg bronze/silver (watermarks, windows, joins, dedup)
@@ -77,6 +95,7 @@ Actions → **run-e2e** → choose a duration. It builds, deploys, runs, reports
 bootstrap/          one-time CloudShell script
 infra/platform/     persistent Terraform layer
 infra/run/          per-run Terraform layer (phases 1–6)
+generators/         source simulators (one image, five systems)
 .github/workflows/  CI/CD and cost guardrails
 docs/               architecture and decisions
 ```
