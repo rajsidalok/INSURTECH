@@ -1,0 +1,46 @@
+name: destroy-all
+
+# Tears down everything Terraform manages: the run layer first (if present), then the platform.
+# The bootstrap pieces (state bucket, OIDC role, budget) stay so you can redeploy later.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "destroy" to confirm'
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  destroy:
+    if: inputs.confirm == 'destroy'
+    runs-on: ubuntu-latest
+    concurrency: tf-platform
+    env:
+      TF_VAR_region: ${{ vars.AWS_REGION }}
+      TF_VAR_alert_email: ${{ vars.ALERT_EMAIL }}
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      AWS_REGION_NAME: ${{ vars.AWS_REGION }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/aws-terraform
+        with:
+          role-arn: ${{ vars.AWS_ROLE_ARN }}
+          region: ${{ vars.AWS_REGION }}
+          session-seconds: "7200"
+
+      - name: Destroy run layer
+        if: hashFiles('infra/run/*.tf') != ''
+        working-directory: infra/run
+        run: |
+          terraform init -input=false -backend-config="bucket=$TF_STATE_BUCKET" -backend-config="region=$AWS_REGION_NAME"
+          terraform destroy -input=false -auto-approve -lock-timeout=5m
+
+      - name: Destroy platform layer
+        working-directory: infra/platform
+        run: |
+          terraform init -input=false -backend-config="bucket=$TF_STATE_BUCKET" -backend-config="region=$AWS_REGION_NAME"
+          terraform destroy -input=false -auto-approve -lock-timeout=5m

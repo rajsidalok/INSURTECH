@@ -1,0 +1,66 @@
+name: ci
+
+# Static checks on every PR and push to main; a real `terraform plan` once AWS is bootstrapped.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write # OIDC token for AWS (plan job only)
+
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.10.5"
+
+      - name: terraform fmt
+        run: terraform fmt -check -recursive infra
+
+      - name: terraform validate (platform)
+        working-directory: infra/platform
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
+
+      - name: shellcheck
+        run: shellcheck bootstrap/*.sh
+
+  plan:
+    needs: static
+    # Skipped until the bootstrap has run and repo variables exist.
+    if: vars.AWS_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    concurrency: tf-platform
+    defaults:
+      run:
+        working-directory: infra/platform
+    env:
+      TF_VAR_region: ${{ vars.AWS_REGION }}
+      TF_VAR_alert_email: ${{ vars.ALERT_EMAIL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/aws-terraform
+        with:
+          role-arn: ${{ vars.AWS_ROLE_ARN }}
+          region: ${{ vars.AWS_REGION }}
+
+      - name: terraform plan (platform)
+        run: |
+          terraform init -input=false \
+            -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
+            -backend-config="region=${{ vars.AWS_REGION }}"
+          terraform plan -input=false -no-color -lock-timeout=5m | tee plan.txt
+          {
+            echo '### Platform plan'
+            echo '```'
+            grep -E '^(Plan:|No changes)' plan.txt || tail -5 plan.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

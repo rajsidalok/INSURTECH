@@ -1,0 +1,47 @@
+name: deploy-platform
+
+# Creates/updates the persistent layer: lake buckets, Glue catalog, schema registry,
+# Athena workgroup, ECR repos, log groups, alerts topic, resource groups.
+# Idle cost: about $0-1/month.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency: tf-platform
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/platform
+    env:
+      TF_VAR_region: ${{ vars.AWS_REGION }}
+      TF_VAR_alert_email: ${{ vars.ALERT_EMAIL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/aws-terraform
+        with:
+          role-arn: ${{ vars.AWS_ROLE_ARN }}
+          region: ${{ vars.AWS_REGION }}
+
+      - name: terraform apply
+        run: |
+          terraform init -input=false \
+            -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
+            -backend-config="region=${{ vars.AWS_REGION }}"
+          terraform apply -input=false -auto-approve -lock-timeout=5m
+
+      - name: Summary
+        run: |
+          {
+            echo '### Platform deployed'
+            echo '```json'
+            terraform output -json | jq 'with_entries(.value |= .value)'
+            echo '```'
+            echo 'Confirm the SNS subscription email to receive alerts.'
+          } >> "$GITHUB_STEP_SUMMARY"
