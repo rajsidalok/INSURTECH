@@ -126,6 +126,8 @@ Each run ends with a **correctness check**: streaming results are compared with 
 
 ## Cost per end-to-end run (2 h running + ~1 h setup/teardown)
 
+These are estimates from us-east-1 list prices. The account runs in ap-southeast-2 (Sydney), which is roughly 10–25% higher, so expect about $9–12 per run.
+
 | Item | Estimate |
 |---|---|
 | MSK Serverless | ~$2.7 |
