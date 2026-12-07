@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "insurtech-gen"
+version = "0.1.0"
+description = "Source-system simulators for the INSURTECH practice platform"
+requires-python = ">=3.11"
+dependencies = [
+  "psycopg[binary]>=3.2",
+  "pymongo>=4.10",
+  "boto3>=1.35",
+  "requests>=2.32",
+  "Faker>=30",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.8"]
+
+[project.scripts]
+insurtech-gen = "insurtech_gen.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["insurtech_gen*"]
+
+[tool.setuptools.package-data]
+insurtech_gen = ["sql/*.sql"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+markers = ["integration: needs real Postgres and MongoDB (PG*/MONGO_URI env vars)"]
+addopts = "-m 'not integration'"

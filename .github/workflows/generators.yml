@@ -1,0 +1,86 @@
+name: generators
+
+# Lint + unit tests, an integration test against real PostgreSQL and MongoDB containers,
+# and (on main, once AWS is bootstrapped) build the image and push it to every generator's ECR repo.
+on:
+  pull_request:
+    paths: ["generators/**", ".github/workflows/generators.yml"]
+  push:
+    branches: [main]
+    paths: ["generators/**", ".github/workflows/generators.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+defaults:
+  run:
+    working-directory: generators
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: app
+          POSTGRES_DB: policyadmin
+        options: >-
+          --health-cmd "pg_isready -U app" --health-interval 5s --health-timeout 5s --health-retries 10
+        ports: ["5432:5432"]
+      mongo:
+        image: mongo:8
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping:1})'" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+        ports: ["27017:27017"]
+    env:
+      PGHOST: localhost
+      PGUSER: app
+      PGPASSWORD: app
+      PGDATABASE: policyadmin
+      MONGO_URI: mongodb://localhost:27017
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: generators/pyproject.toml
+      - run: pip install -e ".[dev]"
+      - run: ruff check . && ruff format --check .
+      - name: Unit tests
+        run: pytest -q
+      - name: Integration tests (Postgres + MongoDB)
+        run: pytest -q -m integration
+      - name: Image builds
+        run: docker build -t insurtech-gen:ci .
+
+  publish:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.AWS_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - name: Build once, push to each generator repo
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          SHA: ${{ github.sha }}
+        run: |
+          docker build -t insurtech-gen:"$SHA" .
+          for g in policy-admin claims-app telematics payment-gateway bordereaux; do
+            for tag in "$SHA" latest; do
+              docker tag insurtech-gen:"$SHA" "$REGISTRY/insurtech/$g:$tag"
+              docker push -q "$REGISTRY/insurtech/$g:$tag"
+            done
+          done
+          echo "Pushed insurtech-gen:$SHA to 5 ECR repos" >> "$GITHUB_STEP_SUMMARY"

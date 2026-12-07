@@ -1,0 +1,2 @@
+[console_scripts]
+insurtech-gen = insurtech_gen.__main__:main
