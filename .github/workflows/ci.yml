@@ -23,11 +23,14 @@ jobs:
       - name: terraform fmt
         run: terraform fmt -check -recursive infra
 
-      - name: terraform validate (platform)
-        working-directory: infra/platform
+      - name: terraform validate (platform + run layers)
         run: |
-          terraform init -backend=false -input=false
-          terraform validate
+          for dir in infra/platform infra/run; do
+            echo "::group::$dir"
+            terraform -chdir="$dir" init -backend=false -input=false
+            terraform -chdir="$dir" validate
+            echo "::endgroup::"
+          done
 
       - name: shellcheck
         run: shellcheck bootstrap/*.sh
