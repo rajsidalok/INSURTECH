@@ -1,0 +1,84 @@
+name: cost-sweeper
+
+# Safety net for the $100 budget. Every hour:
+#   1. If an end-to-end run started more than MAX_RUN_HOURS ago, destroy the run layer.
+#   2. Report any billable streaming resources that exist, so leftovers are visible.
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  MAX_RUN_HOURS: "3"
+  RUN_STARTED_PARAM: /insurtech/run/started_at # epoch seconds, written by run-e2e
+
+jobs:
+  sweep:
+    if: vars.AWS_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/aws-terraform
+        with:
+          role-arn: ${{ vars.AWS_ROLE_ARN }}
+          region: ${{ vars.AWS_REGION }}
+          session-seconds: "7200"
+
+      - name: Check run age
+        id: age
+        run: |
+          started="$(aws ssm get-parameter --name "$RUN_STARTED_PARAM" \
+            --query Parameter.Value --output text 2>/dev/null || true)"
+          if [[ -z "$started" || "$started" == "None" ]]; then
+            echo "No run in progress."
+            echo "expired=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          age_h=$(( ( $(date +%s) - started ) / 3600 ))
+          echo "Run age: ${age_h}h (limit ${MAX_RUN_HOURS}h)"
+          if (( age_h >= MAX_RUN_HOURS )); then
+            echo "expired=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "expired=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Destroy expired run layer
+        if: steps.age.outputs.expired == 'true' && hashFiles('infra/run/*.tf') != ''
+        working-directory: infra/run
+        env:
+          TF_VAR_region: ${{ vars.AWS_REGION }}
+        run: |
+          terraform init -input=false \
+            -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
+            -backend-config="region=${{ vars.AWS_REGION }}"
+          terraform destroy -input=false -auto-approve -lock-timeout=10m
+          aws ssm delete-parameter --name "$RUN_STARTED_PARAM" || true
+          echo "### Run layer destroyed by sweeper (exceeded ${MAX_RUN_HOURS}h)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report billable streaming resources
+        run: |
+          msk=$(aws kafka list-clusters-v2 --query 'length(ClusterInfoList)' --output text)
+          kds=$(aws kinesis list-streams --query 'length(StreamNames)' --output text)
+          mskc=$(aws kafkaconnect list-connectors --query 'length(connectors)' --output text 2>/dev/null || echo 0)
+          glue_running=$(aws glue list-jobs --query 'JobNames' --output text | tr '\t' '\n' | while read -r j; do
+            [[ -z "$j" ]] && continue
+            aws glue get-job-runs --job-name "$j" --max-results 5 \
+              --query "JobRuns[?JobRunState=='RUNNING'] | length(@)" --output text
+          done | awk '{s+=$1} END {print s+0}')
+          {
+            echo '### Billable streaming resources'
+            echo "| Resource | Count |"
+            echo "|---|---|"
+            echo "| MSK clusters | $msk |"
+            echo "| MSK Connect connectors | $mskc |"
+            echo "| Kinesis streams | $kds |"
+            echo "| Running Glue jobs | $glue_running |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$msk" != "0" || "$kds" != "0" || "$mskc" != "0" || "$glue_running" != "0" ]]; then
+            echo "::warning::Billable streaming resources exist. If no run is in progress, run destroy-all."
+          fi
