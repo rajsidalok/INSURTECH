@@ -1,7 +1,7 @@
 variable "region" {
   description = "AWS region for everything in this project."
   type        = string
-  default     = "us-east-1"
+  default     = "ap-southeast-2" # new-style AWS accounts are pinned to one region
 }
 
 variable "project" {

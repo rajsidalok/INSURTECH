@@ -15,7 +15,7 @@ set -euo pipefail
 
 ALERT_EMAIL="${1:?usage: bash bootstrap.sh <alert-email>}"
 GITHUB_REPO="${GITHUB_REPO:-rajsidalok/INSURTECH}"   # owner/repo, case-sensitive
-REGION="${AWS_REGION:-us-east-1}"
+REGION="${AWS_REGION:-ap-southeast-2}"   # CloudShell sets AWS_REGION to the console region
 PROJECT="insurtech"
 BUDGET_USD="${BUDGET_USD:-100}"
 ROLE_NAME="${PROJECT}-github-deploy"

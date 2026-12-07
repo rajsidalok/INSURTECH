@@ -19,9 +19,10 @@ Kinesis Data Streams · Firehose · Amazon MSK Serverless · MSK Connect (Debezi
 ### 0. Prerequisites
 - An AWS account on the **Paid plan**. New "Free plan" accounts block Kinesis, Firehose and MSK. Your sign-up credits still apply.
 - This repo, with GitHub Actions enabled.
+- If CloudShell says "account verification is in progress", wait for AWS to finish verifying the new account. This can take up to 2 days.
 
 ### 1. Bootstrap AWS (once, about 5 minutes, in the browser)
-Open **AWS CloudShell** (the `>_` icon in the console header, region `us-east-1`) and run:
+Open **AWS CloudShell** (the `>_` icon in the console header) in your account's region and run it. New-style AWS accounts are pinned to one region based on your contact address, which is `ap-southeast-2` (Sydney) for India. You can check yours in [AWS Settings](https://settings.aws.com) → Project → Additional info.
 
 ```bash
 curl -sSLO https://raw.githubusercontent.com/rajsidalok/INSURTECH/main/bootstrap/bootstrap.sh
