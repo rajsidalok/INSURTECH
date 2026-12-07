@@ -19,3 +19,7 @@ __pycache__/
 .env
 *.pem
 credentials*
+*.egg-info/
+*.whl
+.ruff_cache/
+out/
