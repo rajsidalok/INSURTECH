@@ -140,7 +140,7 @@ class PolicyAdmin:
                 " VALUES (%s,%s,%s,%s,%s,%s,%s,'ACTIVE',%s,%s,%s,%s,%s)",
                 (
                     policy_id,
-                    f"MTR/{start:%Y}/{rng.randint(0, 9_999_999):07d}",
+                    f"MTR/{start:%Y}/{policy_id[4:]}",  # unique even after a restart re-seeds the RNG
                     customer_id,
                     vehicle_id,
                     product,

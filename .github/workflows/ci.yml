@@ -33,7 +33,7 @@ jobs:
           done
 
       - name: shellcheck
-        run: shellcheck bootstrap/*.sh
+        run: shellcheck bootstrap/*.sh scripts/*.sh
 
   plan:
     needs: static

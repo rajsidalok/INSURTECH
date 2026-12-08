@@ -76,7 +76,7 @@ flowchart LR
 | Component | Role | Production pattern it teaches |
 |---|---|---|
 | MSK Serverless | CDC + domain event topics | Partitions, consumer groups, offsets, compaction |
-| MSK Connect | Debezium Postgres + MongoDB CDC connectors | Log-based CDC, snapshot + streaming, schema changes |
+| MSK Connect | Debezium 2.7 Postgres (pgoutput) + MongoDB (change streams) connectors, secrets through the Secrets Manager config provider | Log-based CDC, snapshot + streaming, schema changes |
 | Kinesis Data Streams | Telematics and payments ingestion | Shards, partition keys, enhanced fan-out, resharding |
 | Lambda | Webhook receiver, simple per-event fraud rules | Event source mappings, batching, bisect-on-error, DLQ |
 | DynamoDB | Live policy state, last vehicle position, alerts | Millisecond lookups, conditional writes for idempotency |
@@ -115,6 +115,16 @@ Each run ends with a **correctness check**: streaming results are compared with 
 | Gold models | minutes (scheduled) |
 
 "Sub-millisecond" applies to in-memory or DynamoDB lookups inside a service, not to end-to-end pipelines through Kinesis, Kafka or Glue.
+
+## CDC topics (Phase 2)
+
+| Topic | Source | Key | Value |
+|---|---|---|---|
+| `pas.public.customers`, `.vehicles`, `.policies`, `.coverages`, `.endorsements`, `.brokers` | RDS Postgres via Debezium (pgoutput) | Primary key (JSON) | Debezium envelope: `before`, `after`, `op` (c/u/d/r), `source{ts_ms, lsn, txId, table}`, `ts_ms` |
+| `claims.claims.claims` | MongoDB Atlas via Debezium (change streams, full document on update) | `{"id": "<_id>"}` | Envelope with `after` as an extended-JSON string |
+| `__debezium-heartbeat.pas`, `__debezium-heartbeat.claims` | Heartbeats every 10 s | — | Keeps the replication slot moving when tables are quiet |
+
+All topics use JSON without embedded schemas, replication factor 3, 3 partitions and 7-day retention. A one-off `migrate` ECS task creates the schemas and the publication before the connectors start. The `cdc-monitor` service reports CDC lag (source commit to read).
 
 ## Infrastructure layout
 

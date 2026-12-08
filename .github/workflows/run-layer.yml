@@ -1,7 +1,7 @@
 name: run-layer
 
 # Brings the per-run infrastructure up or down: VPC + NAT, RDS Postgres, MongoDB Atlas free
-# cluster, ECS Fargate generators (more components join in later phases).
+# cluster, MSK Serverless + Debezium CDC connectors, ECS Fargate generators and CDC monitor.
 # The hourly cost-sweeper destroys it automatically after 3 hours.
 on:
   workflow_dispatch:
@@ -45,6 +45,13 @@ jobs:
           region: ${{ vars.AWS_REGION }}
           session-seconds: "7200"
 
+      - name: Build + upload Kafka Connect plugins (skipped if already in S3)
+        if: inputs.action == 'apply'
+        working-directory: .
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          scripts/build-connect-plugins.sh "insurtech-artifacts-${account}-${{ vars.AWS_REGION }}"
+
       - name: terraform init
         run: |
           terraform init -input=false \
@@ -63,7 +70,8 @@ jobs:
             terraform output -json | jq 'with_entries(.value |= .value)'
             echo '```'
             echo "Watch it: ECS > Clusters > insurtech, CloudWatch > Log groups > /insurtech/generators,"
-            echo "RDS > insurtech-policy-admin, Atlas > insurtech-run project."
+            echo "MSK > insurtech (serverless), MSK Connect > Connectors, /insurtech/msk-connect logs,"
+            echo "CloudWatch > Metrics > Insurtech/CDC (CDC lag per topic), RDS, Atlas > insurtech-run."
             echo
             echo "**Remember:** the cost-sweeper destroys this after 3 hours; run this workflow with 'destroy' sooner if you're done."
           } >> "$GITHUB_STEP_SUMMARY"
