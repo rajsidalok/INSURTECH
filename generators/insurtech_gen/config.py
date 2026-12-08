@@ -88,6 +88,11 @@ class Settings:
     mongo_secret_arn: str | None = field(default_factory=lambda: _env("MONGO_SECRET_ARN"))
     mongo_db: str = field(default_factory=lambda: _env("MONGO_DB", "claims") or "claims")
 
+    # cdc-monitor
+    kafka_bootstrap: str | None = field(default_factory=lambda: _env("KAFKA_BOOTSTRAP_SERVERS"))
+    kafka_topic_regex: str = field(default_factory=lambda: _env("KAFKA_TOPIC_REGEX", r"^(pas|claims)\..*") or "")
+    kafka_iam: bool = field(default_factory=lambda: (_env("KAFKA_IAM_AUTH", "true") or "true").lower() == "true")
+
     chaos: ChaosSettings = field(default_factory=load_chaos)
 
     def resolved_webhook_secret(self) -> str:

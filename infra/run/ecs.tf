@@ -174,11 +174,133 @@ resource "aws_ecs_service" "generator" {
     rollback = false
   }
 
+  depends_on = [terraform_data.migrate]
+}
+
+# ---------------------------------------------------------------------------
+# Migration job: one ECS task that creates schemas, the Debezium publication and the
+# MongoDB collection, then exits. Runs before the generators and the CDC connectors.
+# ---------------------------------------------------------------------------
+resource "aws_ecs_task_definition" "migrate" {
+  family                   = "${local.name}-migrate"
+  requires_compatibilities = ["FARGATE"]
+  network_mode             = "awsvpc"
+  cpu                      = 256
+  memory                   = 512
+  execution_role_arn       = aws_iam_role.ecs_execution.arn
+  task_role_arn            = aws_iam_role.generator_task.arn
+
+  container_definitions = jsonencode([{
+    name        = "migrate"
+    image       = "${local.platform.ecr_repositories["policy-admin"]}:${var.image_tag}"
+    essential   = true
+    command     = ["migrate"]
+    environment = [for k, v in merge(local.base_env, local.mongo_env) : { name = k, value = v }]
+    logConfiguration = {
+      logDriver = "awslogs"
+      options = {
+        awslogs-group         = local.platform.log_groups["generators"]
+        awslogs-region        = var.region
+        awslogs-stream-prefix = "migrate"
+      }
+    }
+  }])
+}
+
+resource "terraform_data" "migrate" {
+  triggers_replace = [aws_ecs_task_definition.migrate.revision, aws_db_instance.pg.id]
+
+  provisioner "local-exec" {
+    interpreter = ["/bin/bash", "-c"]
+    environment = {
+      CLUSTER = aws_ecs_cluster.main.name
+      TASKDEF = aws_ecs_task_definition.migrate.arn
+      SUBNETS = join(",", aws_subnet.private[*].id)
+      SG      = aws_security_group.workloads.id
+      REGION  = var.region
+    }
+    command = <<-EOT
+      set -euo pipefail
+      arn=$(aws ecs run-task --region "$REGION" --cluster "$CLUSTER" --task-definition "$TASKDEF" \
+        --launch-type FARGATE \
+        --network-configuration "awsvpcConfiguration={subnets=[$SUBNETS],securityGroups=[$SG],assignPublicIp=DISABLED}" \
+        --query 'tasks[0].taskArn' --output text)
+      echo "migrate task: $arn"
+      aws ecs wait tasks-stopped --region "$REGION" --cluster "$CLUSTER" --tasks "$arn"
+      code=$(aws ecs describe-tasks --region "$REGION" --cluster "$CLUSTER" --tasks "$arn" \
+        --query 'tasks[0].containers[0].exitCode' --output text)
+      echo "migrate exit code: $code"
+      test "$code" = "0"
+    EOT
+  }
+
   depends_on = [
     aws_nat_gateway.main,
     aws_route_table_association.private,
     aws_secretsmanager_secret_version.pg,
     aws_secretsmanager_secret_version.mongo,
     mongodbatlas_project_ip_access_list.nat,
+    aws_iam_role_policy.generator_task,
   ]
+}
+
+# ---------------------------------------------------------------------------
+# CDC monitor: tails pas.* and claims.* topics, logs counts + CDC lag as CloudWatch metrics.
+# ---------------------------------------------------------------------------
+resource "aws_iam_role" "cdc_monitor" {
+  name_prefix        = "${local.name}-cdc-mon-"
+  assume_role_policy = data.aws_iam_policy_document.ecs_assume.json
+}
+
+resource "aws_iam_role_policy" "cdc_monitor" {
+  role   = aws_iam_role.cdc_monitor.id
+  policy = data.aws_iam_policy_document.kafka_consume.json
+}
+
+resource "aws_ecs_task_definition" "cdc_monitor" {
+  count                    = var.enable_cdc_monitor ? 1 : 0
+  family                   = "${local.name}-cdc-monitor"
+  requires_compatibilities = ["FARGATE"]
+  network_mode             = "awsvpc"
+  cpu                      = 256
+  memory                   = 512
+  execution_role_arn       = aws_iam_role.ecs_execution.arn
+  task_role_arn            = aws_iam_role.cdc_monitor.arn
+
+  container_definitions = jsonencode([{
+    name      = "cdc-monitor"
+    image     = "${local.platform.ecr_repositories["policy-admin"]}:${var.image_tag}"
+    essential = true
+    command   = ["cdc-monitor"]
+    environment = [
+      { name = "KAFKA_BOOTSTRAP_SERVERS", value = local.msk_bootstrap },
+      { name = "KAFKA_TOPIC_REGEX", value = "^(pas|claims)\\..*" },
+      { name = "LOG_EVERY_S", value = "30" },
+    ]
+    logConfiguration = {
+      logDriver = "awslogs"
+      options = {
+        awslogs-group         = local.platform.log_groups["generators"]
+        awslogs-region        = var.region
+        awslogs-stream-prefix = "cdc-monitor"
+      }
+    }
+  }])
+}
+
+resource "aws_ecs_service" "cdc_monitor" {
+  count           = var.enable_cdc_monitor ? 1 : 0
+  name            = "cdc-monitor"
+  cluster         = aws_ecs_cluster.main.id
+  task_definition = aws_ecs_task_definition.cdc_monitor[0].arn
+  desired_count   = 1
+  launch_type     = "FARGATE"
+
+  network_configuration {
+    subnets          = aws_subnet.private[*].id
+    security_groups  = [aws_security_group.workloads.id]
+    assign_public_ip = false
+  }
+
+  depends_on = [aws_iam_role_policy.cdc_monitor, aws_mskconnect_connector.cdc]
 }

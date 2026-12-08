@@ -13,6 +13,8 @@ dependencies = [
   "boto3>=1.35",
   "requests>=2.32",
   "Faker>=30",
+  "confluent-kafka>=2.6",
+  "aws-msk-iam-sasl-signer-python>=1.0.1",
 ]
 
 [project.optional-dependencies]

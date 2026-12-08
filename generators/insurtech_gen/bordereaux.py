@@ -174,7 +174,7 @@ class BordereauxProducer:
             out.append(r)
         if out and rng.random() < 0.3:
             ghost = dict(rng.choice(out))
-            ghost["policy_number"] = f"MTR/{ghost['start_date']:%Y}/{rng.randint(0, 9_999_999):07d}"
+            ghost["policy_number"] = f"MTR/{ghost['start_date']:%Y}/{rng.getrandbits(48):012X}"
             out.append(ghost)
             issues["unknown_policy"] += 1
         for r in out:

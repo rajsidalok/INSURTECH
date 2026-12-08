@@ -82,3 +82,16 @@ variable "bordereaux_period_s" {
   type        = number
   default     = 900
 }
+
+# ---------------- Kafka / CDC ----------------
+variable "debezium_version" {
+  description = "Debezium connector version packaged by scripts/build-connect-plugins.sh."
+  type        = string
+  default     = "2.7.4.Final"
+}
+
+variable "enable_cdc_monitor" {
+  description = "Run the CDC monitor (tails Debezium topics, reports counts and CDC lag)."
+  type        = bool
+  default     = true
+}

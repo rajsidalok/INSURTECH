@@ -59,3 +59,15 @@ def test_claims_app_lifecycle(settings):
     assert db.claims_ground_truth.count_documents({}) > 0
     sample = db.claims.find_one({"status_history.1": {"$exists": True}})
     assert sample["version"] >= 2
+
+
+def test_migrate_is_idempotent(settings):
+    from insurtech_gen import migrate
+
+    migrate.main(settings)
+    migrate.main(settings)
+    conn = pg_connect(settings)
+    with conn.cursor() as cur:
+        cur.execute("SELECT count(*) FROM brokers")
+        assert cur.fetchone()[0] == 3
+    assert "claims" in mongo_db(settings).list_collection_names()

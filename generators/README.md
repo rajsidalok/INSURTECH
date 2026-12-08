@@ -10,6 +10,13 @@ There is one Python package and one Docker image. Set `GENERATOR` (or pass the n
 | `payment-gateway` | Payment provider webhooks | HTTPS POST with HMAC signature (`X-Signature: t=..,v1=..`) | API Gateway → Lambda → Kinesis |
 | `bordereaux` | Broker/MGA files, 3 layouts | S3 `landing/bordereaux/broker=…/period=…/` | batch |
 
+There are also two operational commands in the same image:
+
+| Command | What it does |
+|---|---|
+| `migrate` | Creates the Postgres schema, the Debezium publication and the MongoDB collection/indexes, then exits. The run layer runs it before the generators and connectors start |
+| `cdc-monitor` | Tails the Debezium topics on MSK (IAM auth) and logs, per topic, message counts, operations and **CDC lag** (read time − source commit time) as CloudWatch metrics (`Insurtech/CDC`) |
+
 Start `policy-admin` first, because the other generators read its policies and vehicles. With no Kinesis stream or webhook URL configured, events go to stdout. With no S3 URI, files go to a local folder.
 
 ## Chaos settings
@@ -53,6 +60,7 @@ Every streamed event carries `event_time` (when it happened) and `sent_at` (when
 | `ACTIVE_VEHICLES` | telematics | 200 |
 | `WEBHOOK_URL`, `WEBHOOK_SECRET_ARN` | payment-gateway | stdout |
 | `LANDING_URI` | bordereaux | `./out/landing` |
+| `KAFKA_BOOTSTRAP_SERVERS`, `KAFKA_TOPIC_REGEX`, `KAFKA_IAM_AUTH` | cdc-monitor | —, `^(pas\|claims)\..*`, true |
 | `BORDEREAUX_PERIOD_S` | bordereaux ("a day" compressed for a 2 h run) | 900 |
 
 ## Tests

@@ -52,6 +52,20 @@ CLAIM_VALIDATOR = {
 }
 
 
+def ensure_claims_collection(db) -> None:
+    """Create the claims collection, validator and indexes (idempotent). Also run by `migrate`."""
+    if "claims" not in db.list_collection_names():
+        try:
+            # Pre/post images let CDC emit full documents for updates (MongoDB 6+, replica sets like Atlas).
+            db.create_collection("claims", validator=CLAIM_VALIDATOR, changeStreamPreAndPostImages={"enabled": True})
+        except OperationFailure as exc:  # e.g. a standalone test server or a restricted tier
+            log.warning("pre/post images unavailable (%s); creating without", exc)
+            db.create_collection("claims", validator=CLAIM_VALIDATOR)
+    db.claims.create_index([("policy_id", ASCENDING)])
+    db.claims.create_index([("status", ASCENDING), ("updated_at", ASCENDING)])
+    db.claims.create_index([("payout.bank_account_hash", ASCENDING)])
+
+
 class ClaimsApp:
     def __init__(self, settings: Settings, db=None, pg_conn=None) -> None:
         self.settings = settings
@@ -66,19 +80,7 @@ class ClaimsApp:
         self.ring_accounts = [bank_account_hash(f"ring-{i}") for i in range(3)]
 
     def setup(self) -> None:
-        names = self.db.list_collection_names()
-        if "claims" not in names:
-            try:
-                # Pre/post images let CDC emit full documents for updates (MongoDB 6+, replica sets like Atlas).
-                self.db.create_collection(
-                    "claims", validator=CLAIM_VALIDATOR, changeStreamPreAndPostImages={"enabled": True}
-                )
-            except OperationFailure as exc:  # e.g. a standalone test server
-                log.warning("pre/post images unavailable (%s); creating without", exc)
-                self.db.create_collection("claims", validator=CLAIM_VALIDATOR)
-        self.db.claims.create_index([("policy_id", ASCENDING)])
-        self.db.claims.create_index([("status", ASCENDING), ("updated_at", ASCENDING)])
-        self.db.claims.create_index([("payout.bank_account_hash", ASCENDING)])
+        ensure_claims_collection(self.db)
         self.refresh_policies()
 
     def refresh_policies(self) -> None:
@@ -130,7 +132,7 @@ class ClaimsApp:
         claim_id = new_id("CLM")
         doc = {
             "_id": claim_id,
-            "claim_number": f"CLM/{now:%Y%m}/{rng.randint(0, 999_999):06d}",
+            "claim_number": f"CLM/{now:%Y%m}/{claim_id[4:]}",
             "policy_id": policy["policy_id"],
             "customer_id": policy["customer_id"],
             "vehicle_id": policy["vehicle_id"],

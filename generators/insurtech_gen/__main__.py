@@ -1,4 +1,4 @@
-"""Entry point: `python -m insurtech_gen <generator>` or GENERATOR=<name>."""
+"""Entry point: `python -m insurtech_gen <name>` or GENERATOR=<name>."""
 
 from __future__ import annotations
 
@@ -14,6 +14,9 @@ GENERATORS = {
     "telematics": "telematics",
     "payment-gateway": "payment_gateway",
     "bordereaux": "bordereaux",
+    # operational jobs, not simulators
+    "migrate": "migrate",
+    "cdc-monitor": "cdc_monitor",
 }
 
 

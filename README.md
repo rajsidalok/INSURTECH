@@ -48,7 +48,13 @@ Go to Actions → **deploy-platform** → Run workflow. Confirm the SNS email yo
 Each run creates its own Atlas project and free cluster in the same region and deletes them afterwards. Only the run's NAT IP is allowed to connect. Without these settings, the run layer simply skips MongoDB and the claims generator.
 
 ### 5. Start and stop the sources
-Go to Actions → **run-layer** → `apply`. This takes about 15 minutes, mostly RDS and Atlas provisioning. It brings up the VPC, RDS Postgres, the Atlas cluster and the five generators on Fargate. Run `destroy` when you're done. The cost-sweeper also destroys it after 3 hours.
+Go to Actions → **run-layer** → `apply`. This takes about 25–35 minutes, mostly RDS, Atlas, MSK and the connectors provisioning. The steps, in order:
+1. VPC, RDS Postgres and the Atlas cluster come up.
+2. A one-off **migrate** task creates the schemas and the Debezium publication.
+3. MSK Serverless and the two **Debezium connectors** start, snapshot the existing data, then stream every change.
+4. The five generators start, plus a **cdc-monitor** that reports message counts and CDC lag.
+
+While it's up, it costs about $1.3–1.5/hr, mostly MSK Serverless and MSK Connect. Run `destroy` when you're done. The cost-sweeper also destroys it after 3 hours.
 
 ### 6. Run end to end *(Phase 6)*
 Actions → **run-e2e** → choose a duration. It builds, deploys, runs, reports, and destroys automatically.
@@ -75,6 +81,9 @@ Actions → **run-e2e** → choose a duration. It builds, deploys, runs, reports
 | Generators running | ECS → Clusters → `insurtech` → Services |
 | Policy database | RDS → `insurtech-policy-admin` (credentials in Secrets Manager `insurtech/policy-admin-db-*`) |
 | Claims database | Atlas → project `insurtech-run` → Browse Collections |
+| Kafka cluster | MSK → Clusters → `insurtech` (serverless) → Monitoring |
+| CDC connectors | MSK → MSK Connect → Connectors → `insurtech-cdc-postgres` / `insurtech-cdc-mongodb`; logs in `/insurtech/msk-connect` |
+| What CDC is delivering | CloudWatch → Log groups → `/insurtech/generators` → `cdc-monitor/*` streams, and Metrics → `Insurtech/CDC` (messages + CDC lag per topic) |
 | Tables | Glue → Data Catalog → `insurtech_bronze/silver/gold` |
 | Queries | Athena → workgroup `insurtech` |
 | Spend | Billing → Budgets → `insurtech-monthly` |
@@ -83,7 +92,7 @@ Actions → **run-e2e** → choose a duration. It builds, deploys, runs, reports
 
 - [x] **0. Foundation:** bootstrap, Terraform platform layer, CI/CD, cost guardrails
 - [x] **1. Sources:** RDS Postgres, MongoDB Atlas, generators on Fargate with chaos settings
-- [ ] **2. Kafka:** MSK Serverless + Debezium CDC for Postgres and MongoDB
+- [x] **2. Kafka:** MSK Serverless + Debezium CDC for Postgres and MongoDB
 - [ ] **3. Kinesis hot path:** telematics + payments webhooks, Lambda rules, DynamoDB, SNS, DLQ
 - [ ] **4. Stateful streaming:** Glue Streaming into Iceberg bronze/silver (watermarks, windows, joins, dedup)
 - [ ] **5. Batch + orchestration:** bordereaux, gold models, Data Quality, MWAA Serverless DAGs

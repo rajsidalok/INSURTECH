@@ -37,3 +37,15 @@ output "ecs_cluster" {
 output "generators_running" {
   value = sort(keys(local.enabled_generators))
 }
+
+output "msk_cluster_arn" {
+  value = aws_msk_serverless_cluster.main.arn
+}
+
+output "msk_bootstrap_brokers_iam" {
+  value = local.msk_bootstrap
+}
+
+output "cdc_connectors" {
+  value = { for k, c in aws_mskconnect_connector.cdc : k => c.name }
+}
